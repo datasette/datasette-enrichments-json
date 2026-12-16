@@ -18,6 +18,12 @@ uv run --no-dev datasette shop.db --root
 
 Use the sign-in link printed by Datasette. Open the [orders table](http://127.0.0.1:8001/shop/orders), optionally filter the rows and choose **Enrich selected data** in the table menu. Running either enrichment requires a writable database and the `enrichments` permission. To install this checkout in another Datasette environment, run `datasette install .`.
 
+## Preview changes
+
+With a preview-enabled version of Datasette Enrichments, both forms show results for up to five rows matching your filters. Editing the form runs the preview without creating columns, changing data or starting a job. The preview shows up to ten output rows and twelve columns. Errors refer to the original sample row numbers.
+
+**Unpack JSON** shows the source keys and the values that would be written, before any conversion by an existing column's SQLite affinity. **Explode JSON arrays** shows ordered child rows and counts all the items in the sample, including items beyond the displayed rows. Empty arrays, missing paths and nulls produce no child rows. For the example above, previewing `/tags` gives three rows in `order_tags` from two orders.
+
 ## Unpack JSON
 
 Choose `payload`. The form samples up to 100 selected rows and lists nested fields with example values, frequency, suggested names and types. Select `/shipping/city` and change its output name to `city`. Select `/shipping/days` and keep its suggested integer type. Click **Enrich data** to create and populate the two columns.

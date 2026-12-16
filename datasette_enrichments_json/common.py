@@ -4,7 +4,14 @@ import re
 
 from datasette.utils import escape_sqlite as quote
 
-__all__ = ("MISSING", "parse_json", "parse_pointer", "quote", "resolve")
+__all__ = (
+    "MISSING",
+    "parse_json",
+    "parse_pointer",
+    "preview_config",
+    "quote",
+    "resolve",
+)
 
 MISSING = object()
 
@@ -64,3 +71,13 @@ def resolve(value, pointer):
         else:
             return MISSING
     return value
+
+
+async def preview_config(enrichment, db, table, config):
+    """Apply the same field, key and destination checks as job submission."""
+    form_class = await enrichment.get_config_form(db, table)
+    form = form_class(data=config)
+    if not form.validate():
+        field = next(field for field in form if field.errors)
+        raise ValueError(f"{field.label.text}: {field.errors[0]}")
+    return form.data

@@ -5,7 +5,14 @@ from datasette_enrichments import Enrichment
 from wtforms import Form, SelectField, StringField
 from wtforms.validators import DataRequired, ValidationError
 
-from .common import MISSING, parse_json, parse_pointer, quote, resolve
+from .common import (
+    MISSING,
+    parse_json,
+    parse_pointer,
+    preview_config,
+    quote,
+    resolve,
+)
 
 
 def _schema(table, pks, config):
@@ -47,6 +54,19 @@ def _item(value):
         return "string", value
     kind = "array" if isinstance(value, list) else "object"
     return kind, json.dumps(value, separators=(",", ":"), allow_nan=False)
+
+
+def _array(row, pks, config):
+    key = tuple(decode_write_json_cell(row[pk]) for pk in pks)
+    if None in key:
+        raise ValueError("A parent key cannot be null.")
+    raw = row[config["source_column"]]
+    items = resolve(parse_json(raw), config["pointer"]) if raw is not None else None
+    if items is MISSING or items is None:
+        items = []
+    if not isinstance(items, list):
+        raise TypeError("Expected a JSON array.")
+    return key, items
 
 
 async def _default_column(db, table, columns, pks):
@@ -129,6 +149,46 @@ class ExplodeArrays(Enrichment):
 
         return ConfigForm
 
+    async def preview_batch(self, db, table, rows, pks, config):
+        from datasette_enrichments import Preview
+
+        if not config.get("source_column"):
+            return None
+        config = await preview_config(self, db, table, config)
+        output, errors = [], {}
+        total = empty = 0
+        for index, row in enumerate(rows, 1):
+            try:
+                key, items = _array(row, pks, config)
+                # Keep one extra row so Datasette can flag truncation without
+                # materializing every child of a large array.
+                shown = [
+                    [*key, position, *_item(item)]
+                    for position, item in enumerate(items[: 11 - len(output)])
+                ]
+            except (ValueError, TypeError, RecursionError) as ex:
+                errors[index] = str(ex)
+                continue
+            output.extend(shown)
+            total += len(items)
+            if not items:
+                empty += 1
+
+        summary = (
+            f"{total:,} {'row' if total == 1 else 'rows'} in {config['output_table']} "
+            f"from {len(rows)} {'row' if len(rows) == 1 else 'rows'} in {table}"
+        )
+        if empty:
+            summary += f" · {empty} empty or missing"
+        if errors:
+            summary += f" · {len(errors)} skipped"
+        return Preview(
+            columns=[*("parent_" + pk for pk in pks), "position", "type", "value"],
+            rows=output,
+            summary=summary,
+            errors=errors,
+        )
+
     async def initialize(self, db, table, config):
         schema = _schema(table, await db.primary_keys(table), config)
         await db.execute_write(
@@ -136,26 +196,13 @@ class ExplodeArrays(Enrichment):
         )
 
     async def enrich_batch(self, db, table, rows, pks, config, job_id):
-        pointer = config["pointer"]
         updates = []
         for row in rows:
-            key = tuple(row[pk] for pk in pks)
             try:
-                if None in key:
-                    raise ValueError("A parent key cannot be null.")
-                raw = row[config["source_column"]]
-                items = resolve(parse_json(raw), pointer) if raw is not None else None
-                if items is MISSING or items is None:
-                    items = []
-                if not isinstance(items, list):
-                    raise TypeError("Expected a JSON array.")
-                updates.append(
-                    (
-                        tuple(map(decode_write_json_cell, key)),
-                        [_item(item) for item in items],
-                    )
-                )
+                key, items = _array(row, pks, config)
+                updates.append((key, [_item(item) for item in items]))
             except (ValueError, TypeError, RecursionError) as ex:
+                key = tuple(row[pk] for pk in pks)
                 await self.log_error(
                     db, job_id, [key[0] if len(key) == 1 else key], str(ex)
                 )

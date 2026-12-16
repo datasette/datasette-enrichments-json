@@ -8,7 +8,14 @@ from datasette_enrichments.utils import pks_for_rows
 from wtforms import BooleanField, Form, SelectField, TextAreaField
 from wtforms.validators import ValidationError
 
-from .common import MISSING, parse_json, parse_pointer, quote, resolve
+from .common import (
+    MISSING,
+    parse_json,
+    parse_pointer,
+    preview_config,
+    quote,
+    resolve,
+)
 
 TYPES = ("TEXT", "INTEGER", "REAL")
 MAX_PATHS = 100
@@ -51,6 +58,23 @@ def _value(value, kind):
         if number == value:
             return number
     raise ValueError(f"Expected a value that fits in {kind}")
+
+
+def _unpack(row, pks, source, paths):
+    keys = [decode_write_json_cell(row[pk]) for pk in pks]
+    if None in keys:
+        raise ValueError("A primary key cannot be null.")
+    raw = row[source]
+    data = parse_json(raw) if raw is not None else None
+    if data is not None and not isinstance(data, dict):
+        raise ValueError("Expected a JSON object.")
+    values = []
+    for path, (name, kind) in paths.items():
+        try:
+            values.append(_value(resolve(data, path), kind))
+        except (ValueError, OverflowError, RecursionError) as ex:
+            raise ValueError(f"{path} → {name}: {ex}") from ex
+    return keys, values
 
 
 def discover(rows, column):
@@ -221,6 +245,29 @@ class UnpackJSON(Enrichment):
 
         return ConfigForm
 
+    async def preview_batch(self, db, table, rows, pks, config):
+        from datasette_enrichments import Preview
+
+        if not config.get("source_column") or (config.get("paths") or "").strip() in (
+            "",
+            "{}",
+        ):
+            return None
+        config = await preview_config(self, db, table, config)
+        paths = _selected(config["paths"])
+        output, errors = [], {}
+        for index, row in enumerate(rows, 1):
+            try:
+                keys, values = _unpack(row, pks, config["source_column"], paths)
+                output.append(keys + values)
+            except ValueError as ex:
+                errors[index] = str(ex)
+        return Preview(
+            columns=[*pks, *(name for name, kind in paths.values())],
+            rows=output,
+            errors=errors,
+        )
+
     async def initialize(self, db, table, config):
         paths = config["paths"] = _selected(config["paths"])
         pks = await db.primary_keys(table)
@@ -249,19 +296,7 @@ class UnpackJSON(Enrichment):
         updates = []
         for row in rows:
             try:
-                keys = [decode_write_json_cell(row[pk]) for pk in pks]
-                if None in keys:
-                    raise ValueError("A primary key cannot be null.")
-                raw = row[config["source_column"]]
-                data = parse_json(raw) if raw is not None else None
-                if data is not None and not isinstance(data, dict):
-                    raise ValueError("Expected a JSON object.")
-                values = []
-                for path, (name, kind) in paths.items():
-                    try:
-                        values.append(_value(resolve(data, path), kind))
-                    except (ValueError, OverflowError, RecursionError) as ex:
-                        raise ValueError(f"{path} → {name}: {ex}") from ex
+                keys, values = _unpack(row, pks, config["source_column"], paths)
                 updates.append(values + keys)
             except ValueError as ex:
                 await self.log_error(db, job_id, pks_for_rows([row], pks), str(ex))
