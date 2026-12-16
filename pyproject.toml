@@ -1,0 +1,30 @@
+[project]
+name = "datasette-enrichments-json"
+version = "0.1a0"
+description = "Unpack JSON objects into columns and expand arrays into related tables in Datasette"
+readme = "README.md"
+authors = [{name = "Simon Willison"}]
+license = "Apache-2.0"
+classifiers = ["Framework :: Datasette"]
+requires-python = ">=3.11"
+dependencies = ["datasette>=1.0a44", "datasette-enrichments>=0.6a1", "WTForms>=3"]
+
+[project.entry-points.datasette]
+enrichments_json = "datasette_enrichments_json"
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "black", "ruff"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["datasette_enrichments_json"]
+
+[tool.setuptools.package-data]
+datasette_enrichments_json = ["templates/*", "static/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

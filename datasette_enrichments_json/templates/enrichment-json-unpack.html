@@ -1,0 +1,253 @@
+{% extends "enrichment.html" %}
+
+{% block below_form %}
+<style>
+  /* The standalone form normally reserves a wide left column for labels. */
+  form.core .config-form:has(#json-fields) {
+    grid-template-columns: minmax(0, 1fr); gap: 6px; max-width: 40rem; margin-bottom: 1rem;
+  }
+  form.core .config-form:has(#json-fields) .label label { padding: 0; margin-top: 6px; }
+  form.core .config-form:has(#json-fields) .select-wrapper { width: 100%; }
+  form.core .config-form:has(#json-fields) #source_column {
+    width: 100%; height: auto; font-size: .9rem; border-color: #bccde1;
+  }
+  #json-overwrite { margin-top: 8px; }
+  #json-overwrite label {
+    display: inline-flex; align-items: center; gap: 8px; width: auto;
+    margin: 0; padding: 0; font-weight: 600; cursor: pointer;
+  }
+  #json-overwrite input, #json-fields label input {
+    accent-color: var(--accent, #1656db); margin: 0; width: 15px; height: 15px;
+  }
+  #json-overwrite p { margin: 2px 0 0 23px; color: #505b6b; }
+  #json-fields { color: var(--ink, #172337); font-size: .86rem; }
+  #json-fields .jf-tools, #json-fields .jf-controls {
+    display: flex; align-items: center; gap: .65em; flex-wrap: wrap;
+  }
+  #json-fields .jf-tools { margin-bottom: 8px; }
+  #json-fields .jf-tools span { flex: 1 1 14em; color: #505b6b; }
+  #json-fields button {
+    cursor: pointer; font: inherit; color: var(--accent, #1656db);
+    padding: 2px; background: transparent; border: 0; text-decoration: underline;
+  }
+  #json-fields .jf-list { border: 1px solid #c8d7ec; border-radius: 7px; overflow: auto; max-height: 22rem; }
+  #json-fields .jf-list:empty { display: none; }
+  #json-fields .jf-row { display: grid; grid-template-columns: 1.05fr 1fr; gap: 10px; padding: 9px 10px; align-items: center; }
+  #json-fields .jf-row + .jf-row { border-top: 1px solid #dce6f2; }
+  #json-fields .jf-row:has(input:checked) { background: #f0f6ff; }
+  #json-fields label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: center; cursor: pointer; margin: 0; width: auto; min-width: 0; }
+  #json-fields code { font: 600 .82rem ui-monospace, monospace; overflow-wrap: anywhere; padding: 0; background: none; color: inherit; }
+  #json-fields small { grid-column: 2; color: #505b6b; font-size: .77rem; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #json-fields .jf-controls { flex-wrap: nowrap; min-width: 0; gap: 6px; }
+  #json-fields .jf-controls :is(input,select) {
+    min-width: 0; height: auto; border: 1px solid #bccde1; border-radius: 5px;
+    padding: 6px; font-size: .8rem; background-color: white; box-sizing: border-box;
+  }
+  #json-fields .jf-controls input { flex: 1; }
+  #json-fields .jf-controls .select-wrapper { flex: 0 0 6.4rem; }
+  #json-fields .jf-controls select { width: 100%; padding-right: 24px; }
+  #json-fields .jf-controls :disabled { color: #5b697e; background-color: #f7f9fc; opacity: 1; }
+  #json-map { margin: 8px 0 0; border: none; padding: 0; }
+  #json-map summary { font-size: .82rem; cursor: pointer; color: var(--accent, #1656db); }
+  #json-map textarea { margin-top: 6px; width: 100%; box-sizing: border-box; height: auto; font: .82rem/1.5 ui-monospace, monospace; }
+  #json-map .jf-error { color: #a52911; font-size: .82rem; }
+  @media (max-width: 560px) {
+    .modal-body:has(#json-fields) > p { margin-bottom: 8px; }
+    .config-form:has(#json-fields) .label { margin-top: 2px; }
+    #json-fields .jf-row { grid-template-columns: minmax(0, 1fr); padding: 6px 9px; gap: 6px; }
+    #json-overwrite { margin-top: 4px; }
+    #json-fields .jf-row:has(input[type=checkbox]:not(:checked)) .jf-controls { display: none; }
+  }
+</style>
+<script type="application/json" id="json-unpack-data">{{ enrichment.suggestions(filtered_data.rows, enrichment_form.source_column.choices)|tojson }}</script>
+<script>
+(() => {
+  const data = document.getElementById("json-unpack-data");
+  const { sample, columns } = JSON.parse(data.textContent);
+  const paths = (data.closest(".modal-body") || document).querySelector('.config-form textarea[name="paths"]');
+  const source = paths.form.elements.source_column;
+  const field = paths.closest(".field");
+  source.closest(".field").classList.add("select-wrapper");
+
+  // Keep the checkbox beside its label and leave the explanatory text below.
+  const overwrite = paths.form.elements.overwrite;
+  const overwriteField = overwrite.closest(".field");
+  const overwriteLabel = overwrite.labels[0];
+  overwriteLabel.parentElement.remove();
+  overwriteLabel.prepend(overwrite);
+  overwriteField.prepend(overwriteLabel);
+  overwriteField.id = "json-overwrite";
+
+  function append(parent, tag, text, className) {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    if (className) el.className = className;
+    parent.append(el);
+    return el;
+  }
+  const panel = document.createElement("div");
+  panel.id = "json-fields";
+  paths.before(panel);
+  const details = append(field, "details");
+  details.id = "json-map";
+  append(details, "summary", "Edit mappings as JSON");
+  // The editor formats selected paths for reading. Keep the submitted field and URL compact.
+  paths.style.display = "none";
+  field.querySelector("p").hidden = true;
+  const editor = append(details, "textarea");
+  editor.id = "json-editor";
+  editor.setAttribute("aria-label", "JSON mappings");
+  editor.spellcheck = false;
+  editor.autocapitalize = "off";
+  const warning = append(details, "div");
+  warning.setAttribute("aria-live", "polite");
+  warning.className = "jf-error";
+  append(details, "p", 'Use ["column", "TEXT"], ["column", "INTEGER"] or ["column", "REAL"] to select a field. Remove a path to uncheck it.');
+  const tools = append(panel, "div", null, "jf-tools");
+  const info = append(tools, "span");
+  info.setAttribute("role", "status");
+  const all = append(tools, "button", "Select all");
+  const clear = append(tools, "button", "Clear");
+  all.type = clear.type = "button";
+  const list = append(panel, "div", null, "jf-list");
+  // Preserve an explicit column from a shared link, even with an empty sample.
+  const linked = new URLSearchParams(location.hash.split("?")[1]);
+  if (!linked.has("source_column") && !field.classList.contains("errors")) {
+    const best = Array.from(source.options).find(o => columns[o.value].options.length);
+    if (best) source.value = best.value;
+  }
+
+  // The dialog serializes changed fields. Include even an auto-detected
+  // source in the link when editing either the widgets or the raw mapping.
+  function shareSource() {
+    source.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function write(value) {
+    paths.value = value;
+    paths.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function parseMapping(value) {
+    const mapping = JSON.parse(value);
+    if (!mapping || typeof mapping !== "object" || Array.isArray(mapping)) {
+      throw Error("Enter a JSON object.");
+    }
+    const selected = new Map();
+    for (const [path, spec] of Object.entries(mapping)) {
+      if (spec === null) continue;
+      if ((path && !path.startsWith("/")) || /~(?![01])/.test(path)) {
+        throw Error("Use JSON Pointers like /shipping/city.");
+      }
+      if (!Array.isArray(spec) || spec.length !== 2 || typeof spec[0] !== "string" ||
+          !["TEXT", "REAL", "INTEGER"].includes(spec[1])) {
+        throw Error('Use ["column", "TEXT"], ["column", "REAL"], ["column", "INTEGER"] or null.');
+      }
+      selected.set(path, spec);
+    }
+    return selected;
+  }
+
+  function errorMessage(message) {
+    warning.textContent = message;
+    editor.setCustomValidity(message);
+    panel.inert = Boolean(message);
+    if (message) details.open = true;
+  }
+
+  function render(selected, editing = false) {
+    const {options, objects, invalid, limited} = columns[source.value] || {options: [], objects: 0};
+    const rows = sample < {{ filtered_data.count|tojson }} ? "sampled row" : "row";
+    info.textContent = objects + " JSON object" + (objects === 1 ? "" : "s")
+      + " in " + sample + " " + rows + (sample === 1 ? "" : "s");
+    if (invalid) info.textContent += " · " + invalid + " invalid";
+    if (limited) info.textContent += " · Some paths omitted";
+    if (!options.length) info.textContent += ". Choose another column or enter paths below.";
+    list.replaceChildren();
+    if (field.classList.contains("errors") && !options.length) details.open = true;
+    const entries = new Map(options.map(option => [option.path, option]));
+    for (const [path, [name, type]] of selected) {
+      if (!entries.has(path)) entries.set(path, {path, name, type, count: 0});
+    }
+    const widgets = [];
+    function showMapping(pairs) {
+      const lines = pairs.map(([path, spec]) =>
+        "  " + JSON.stringify(path) + ": " + JSON.stringify(spec)
+      );
+      editor.value = lines.length ? "{\n" + lines.join(",\n") + "\n}" : "{}";
+      editor.rows = Math.max(4, Math.min(lines.length + 2, 12));
+    }
+    function save() {
+      const pairs = widgets.filter(w => w.check.checked).map(w => [w.path, [w.name.value, w.type.value]]);
+      showMapping(pairs);
+      shareSource();
+      write(JSON.stringify(Object.fromEntries(pairs)));
+    }
+    for (const entry of entries.values()) {
+      const {path, count, example} = entry;
+      const [output, kind] = selected.get(path) || [entry.name, entry.type];
+      const row = append(list, "div", null, "jf-row");
+      const label = append(row, "label");
+      const check = append(label, "input");
+      check.type = "checkbox";
+      check.checked = selected.has(path);
+      check.setAttribute("aria-label", path || "Whole object");
+      append(label, "code", path || "Whole object");
+      const hint = count ? count + "/" + sample + " · " + (example ?? "null") : "Outside sample";
+      append(label, "small", hint).title = hint;
+      const controls = append(row, "div", null, "jf-controls");
+      const name = append(controls, "input");
+      name.type = "text";
+      name.value = output;
+      name.setAttribute("aria-label", "Column name for " + path);
+      const type = append(append(controls, "span", null, "select-wrapper"), "select");
+      type.setAttribute("aria-label", "Column type for " + path);
+      for (const value of ["TEXT", "INTEGER", "REAL"]) type.add(new Option(value, value));
+      type.value = kind;
+      function toggle() { name.disabled = type.disabled = !check.checked; }
+      widgets.push({path, check, name, type, toggle});
+      toggle();
+      check.onchange = () => { toggle(); save(); };
+      name.oninput = type.onchange = save;
+    }
+    if (!editing) showMapping([...selected]);
+    all.hidden = clear.hidden = !widgets.length;
+    all.onclick = clear.onclick = event => {
+      for (const w of widgets) {
+        w.check.checked = event.target === all;
+        w.toggle();
+      }
+      save();
+    };
+  }
+  function editMapping() {
+    let selected;
+    try {
+      selected = parseMapping(editor.value);
+    } catch (error) {
+      // Keep the last valid controls and link intact while the user types.
+      errorMessage(error instanceof SyntaxError ? "Finish editing the JSON to update the fields above." : error.message);
+      return;
+    }
+    errorMessage("");
+    shareSource();
+    write(JSON.stringify(Object.fromEntries(selected)));
+    render(selected, true);
+  }
+
+  editor.addEventListener("input", editMapping);
+  editor.addEventListener("invalid", () => { details.open = true; });
+  source.addEventListener("change", () => {
+    errorMessage("");
+    write("");
+    render(new Map());
+  });
+  try {
+    render(parseMapping(paths.value || "{}"));
+  } catch (error) {
+    editor.value = paths.value;
+    errorMessage(error.message);
+  }
+})();
+</script>
+{% endblock %}
