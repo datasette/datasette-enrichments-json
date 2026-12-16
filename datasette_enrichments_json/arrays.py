@@ -196,11 +196,12 @@ class ExplodeArrays(Enrichment):
         )
 
     async def enrich_batch(self, db, table, rows, pks, config, job_id):
+        activity = getattr(self, "activity", None)
         updates = []
         for row in rows:
             try:
                 key, items = _array(row, pks, config)
-                updates.append((key, [_item(item) for item in items]))
+                updates.append((row, key, [_item(item) for item in items]))
             except (ValueError, TypeError, RecursionError) as ex:
                 key = tuple(row[pk] for pk in pks)
                 await self.log_error(
@@ -219,7 +220,7 @@ class ExplodeArrays(Enrichment):
                 (schema,),
             ).fetchone():
                 raise self.Cancel("The output table has changed.")
-            for key, items in updates:
+            for _, key, items in updates:
                 conn.execute(f"DELETE FROM {output} WHERE {where}", key)
                 conn.executemany(
                     f"INSERT INTO {output} VALUES ({placeholders})",
@@ -227,4 +228,9 @@ class ExplodeArrays(Enrichment):
                 )
 
         await db.execute_write_fn(write)
+        if activity:
+            for row, _, items in updates:
+                count = len(items)
+                unit = "row" if count == 1 else "rows"
+                activity(row, f"Wrote {count:,} {unit} to {config['output_table']}")
         return len(updates)

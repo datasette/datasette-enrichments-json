@@ -290,18 +290,28 @@ class UnpackJSON(Enrichment):
         await db.execute_write_fn(add_columns)
 
     async def enrich_batch(self, db, table, rows, pks, config, job_id):
+        activity = getattr(self, "activity", None)
         paths = config["paths"]
         sets = ", ".join(f"{quote(name)} = ?" for name, kind in paths.values())
         where = " and ".join(f"{quote(pk)} = ?" for pk in pks)
         updates = []
+        outcomes = []
         for row in rows:
             try:
                 keys, values = _unpack(row, pks, config["source_column"], paths)
                 updates.append(values + keys)
+                if activity:
+                    outcomes.append((row, values.count(None)))
             except ValueError as ex:
                 await self.log_error(db, job_id, pks_for_rows([row], pks), str(ex))
         if updates:
             await db.execute_write_many(
                 f"update {quote(table)} set {sets} where {where}", updates
             )
+        if activity:
+            summary = (
+                f"Unpacked {len(paths)} {'field' if len(paths) == 1 else 'fields'}"
+            )
+            for row, nulls in outcomes:
+                activity(row, f"{summary} · {nulls} NULL" if nulls else summary)
         return len(updates)
